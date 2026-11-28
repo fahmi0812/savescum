@@ -101,12 +101,11 @@ python3 -c '
 import json, sys
 data = json.loads(sys.argv[1])
 assert data.get("ok") is True, f"Expected ok=True, got: {data}"
-print(
-    f"  runtime_mode={data.get(\"runtime_mode\")} "
-    f"storage_driver={data.get(\"storage_driver\")} "
-    f"rss_mb={data.get(\"rss_mb\")} "
-    f"service_boot_id={data.get(\"service_boot_id\")}"
-)
+rt = data.get("runtime_mode")
+drv = data.get("storage_driver")
+rss = data.get("rss_mb")
+boot = data.get("service_boot_id")
+print(f"  runtime_mode={rt} storage_driver={drv} rss_mb={rss} service_boot_id={boot}")
 ' "$HEALTH_JSON"
 
 ROOT_HTML="$(curl -fsS --max-time 10 "${PUBLIC_URL}/")"

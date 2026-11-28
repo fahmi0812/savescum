@@ -138,11 +138,21 @@ class SpritesGatewayClient:
         clean_path = path.lstrip("/")
         return f"{SPRITES_GATEWAY_BASE_URL}/{clean_provider}/{clean_conn}/{clean_path}"
 
+    @staticmethod
+    def _provider_aliases(provider: str) -> tuple[str, ...]:
+        norm = provider.strip().lower()
+        if norm in {"typesafe", "typesafeai"}:
+            return (norm, "typesafeai" if norm == "typesafe" else "typesafe")
+        return (norm,)
+
     def _local_fallback_connectors(self) -> list[dict[str, Any]]:
         return [
             {
                 "provider": "typesafeai",
-                "connection_id": os.environ.get("SAVESCUM_CONN_TYPESAFEAI", "local-typesafeai"),
+                "connection_id": (
+                    os.environ.get("SAVESCUM_CONN_TYPESAFE")
+                    or os.environ.get("SAVESCUM_CONN_TYPESAFEAI", "local-typesafeai")
+                ),
                 "status": "LOCAL_FALLBACK",
                 "label": "hacksgiving-savescum",
             },
@@ -251,33 +261,50 @@ class SpritesGatewayClient:
             self.last_discovery_error = f"{type(exc).__name__}"
         return list(self._cached_connectors or [])
 
-    async def get_connection_id(self, provider: str) -> str | None:
-        env_key = f"SAVESCUM_CONN_{provider.upper()}"
-        if os.environ.get(env_key):
-            return os.environ[env_key].strip()
-        connectors = await self.discover_connectors()
-        target = provider.lower()
-        for item in connectors:
-            prov = str(item.get("provider", "")).lower()
-            if prov == target or target in prov:
-                conn_id = str(item.get("connection_id") or "")
-                if conn_id:
-                    return conn_id
+    def _match_env_target(self, provider: str) -> tuple[str, str] | None:
+        for alias in self._provider_aliases(provider):
+            env_key = f"SAVESCUM_CONN_{alias.upper()}"
+            env_val = os.environ.get(env_key)
+            if env_val and env_val.strip():
+                return alias, env_val.strip()
         return None
 
-    def get_connection_id_sync(self, provider: str) -> str | None:
-        env_key = f"SAVESCUM_CONN_{provider.upper()}"
-        if os.environ.get(env_key):
-            return os.environ[env_key].strip()
-        connectors = self.discover_connectors_sync()
-        target = provider.lower()
+    def _match_connector_target(
+        self, provider: str, connectors: list[dict[str, Any]]
+    ) -> tuple[str, str] | None:
+        aliases = set(self._provider_aliases(provider))
         for item in connectors:
-            prov = str(item.get("provider", "")).lower()
-            if prov == target or target in prov:
-                conn_id = str(item.get("connection_id") or "")
+            prov = str(item.get("provider", "")).strip().lower()
+            if prov in aliases:
+                conn_id = str(item.get("connection_id") or "").strip()
                 if conn_id:
-                    return conn_id
+                    return prov, conn_id
+        for item in connectors:
+            prov = str(item.get("provider", "")).strip().lower()
+            if any(alias in prov for alias in aliases):
+                conn_id = str(item.get("connection_id") or "").strip()
+                if conn_id:
+                    return prov, conn_id
         return None
+
+    async def resolve_gateway_target(self, provider: str) -> tuple[str, str] | None:
+        env_target = self._match_env_target(provider)
+        if env_target is not None:
+            return env_target
+        connectors = await self.discover_connectors()
+        return self._match_connector_target(provider, connectors)
+
+    async def get_connection_id(self, provider: str) -> str | None:
+        target = await self.resolve_gateway_target(provider)
+        return target[1] if target is not None else None
+
+    def get_connection_id_sync(self, provider: str) -> str | None:
+        env_target = self._match_env_target(provider)
+        if env_target is not None:
+            return env_target[1]
+        connectors = self.discover_connectors_sync()
+        target = self._match_connector_target(provider, connectors)
+        return target[1] if target is not None else None
 
     def scan_zero_secrets(
         self,

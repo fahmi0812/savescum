@@ -143,10 +143,11 @@ class ActionPlanner:
         allowed_candidates: list[str],
         completed_steps: list[str],
     ) -> str | None:
-        conn_id = await gateway.get_connection_id("typesafeai")
-        if not conn_id:
+        target = await gateway.resolve_gateway_target("typesafe")
+        if not target:
             return None
-        url = gateway.build_url("typesafeai", conn_id, "v1/systemone")
+        provider_slug, conn_id = target
+        url = gateway.build_url(provider_slug, conn_id, "v1/systemone")
         payload = {
             "model": DEFAULT_JEV_MODEL,
             "primitive": "Choice",

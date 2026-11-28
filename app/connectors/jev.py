@@ -214,9 +214,11 @@ class JevClient:
                 return upper, conf, rationale  # type: ignore[return-value]
         return default, conf, rationale
 
-    async def _resolve_live_model(self, conn_id: str, client: httpx.AsyncClient) -> str:
+    async def _resolve_live_model(
+        self, conn_id: str, client: httpx.AsyncClient, provider_slug: str = "typesafe"
+    ) -> str:
         try:
-            url = self.gateway.build_url("typesafeai", conn_id, "v1/models")
+            url = self.gateway.build_url(provider_slug, conn_id, "v1/models")
             resp = await client.get(url, headers=self.gateway.sanitize_headers())
             if resp.status_code == 200:
                 body = resp.json()
@@ -296,8 +298,8 @@ class JevClient:
 
         # Live gateway mode: NEVER fall back to LocalSemanticJevStub
         t0 = time.monotonic()
-        conn_id = await self.gateway.get_connection_id("typesafeai")
-        if not conn_id:
+        target = await self.gateway.resolve_gateway_target("typesafe")
+        if not target:
             return JevEvaluationResult(
                 jev_status="DEGRADED",
                 latency_ms=max(1, int((time.monotonic() - t0) * 1000)),
@@ -305,6 +307,7 @@ class JevClient:
                 rationale="TypeSafeAI gateway connection unavailable; falling back to Python hard probes.",
                 degraded=True,
             )
+        provider_slug, conn_id = target
 
         context = {
             "scenario_id": scenario_id,
@@ -325,10 +328,12 @@ class JevClient:
             "forensic_diff": forensic_diff.model_dump(),
         }
 
-        url = self.gateway.build_url("typesafeai", conn_id, "v1/systemone")
+        url = self.gateway.build_url(provider_slug, conn_id, "v1/systemone")
         try:
             async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                model_id = await self._resolve_live_model(conn_id, client)
+                model_id = await self._resolve_live_model(
+                    conn_id, client, provider_slug=provider_slug
+                )
                 corrupt_res, softlock_res, progress_res, choice_res = await asyncio.gather(
                     self._call_systemone(
                         client,
