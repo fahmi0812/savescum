@@ -73,7 +73,7 @@ All video assets were rendered at **1920x1080 @ 60fps** (`H.264 High` + `AAC 48k
 >
 > Zero API keys on disk or env — enforced by Fly.io's Zero-Secret Gateway (live `403` when trying to delete trauma history).
 >
-> [Attach `demo-out/dark/full-tour.mp4` + Repo/Live URL]
+> [Attach `demo-out/dark/full-tour.mp4` + https://github.com/fahmi0812/savescum + Live URL]
 
 ### Bluesky
 > Built **SAVESCUM** for @flydotio Hacksgiving 2026 — a save-state ops agent running on a single Fly.io Sprite.
@@ -82,7 +82,7 @@ All video assets were rendered at **1920x1080 @ 60fps** (`H.264 High` + `AAC 48k
 >
 > Zero secrets on disk/env, live gateway `403` policy proof, `$0.00` idle.
 >
-> [Attach `demo-out/dark/full-tour.mp4` + Repo/Live URL]
+> [Attach `demo-out/dark/full-tour.mp4` + https://github.com/fahmi0812/savescum + Live URL]
 
 ### LinkedIn
 > For **@flydotio Hacksgiving 2026**, I built **SAVESCUM** — a save-state operations agent designed around a simple idea: *what happens when an AI agent's disk can rewind like a video game, while its memory lives outside the rollback boundary?*
@@ -95,7 +95,7 @@ All video assets were rendered at **1920x1080 @ 60fps** (`H.264 High` + `AAC 48k
 >
 > Full 89s narrated walkthrough attached below. Would love feedback!
 >
-> [Attach `demo-out/dark/full-tour.mp4` + Repo/Live URL]
+> [Attach `demo-out/dark/full-tour.mp4` + https://github.com/fahmi0812/savescum + Live URL]
 
 ### Reddit (`r/LocalLLaMA` / `r/Flyio` / `r/SideProject`)
 > **SAVESCUM: An "Edge of Tomorrow" ops agent that checkpoints its whole Linux disk on Fly.io Sprites and remembers past deaths via Pinecone + Box**
@@ -110,7 +110,7 @@ All video assets were rendered at **1920x1080 @ 60fps** (`H.264 High` + `AAC 48k
 >
 > Honest note: S1 uses a synthetic 1,200-row expense DB and defaults to `cost_greedy` planner mode so Timeline #1 reliably triggers the rewind demo (switchable to `live` in the Telemetry drawer).
 >
-> [Attach `demo-out/dark/full-tour.mp4` + Repo/Live URL]
+> [Attach `demo-out/dark/full-tour.mp4` + https://github.com/fahmi0812/savescum + Live URL]
 
 ---
 
@@ -134,10 +134,10 @@ All video assets were rendered at **1920x1080 @ 60fps** (`H.264 High` + `AAC 48k
    - *(Optional)* `ollama` / `openrouter`: allow chat completions
 4. **Clone & Run `./bootstrap.sh` on Port `8080`**
    ```bash
-   git clone <YOUR_GITHUB_REPO_URL> /home/sprite/app
+   git clone https://github.com/fahmi0812/savescum /home/sprite/app
    cd /home/sprite/app
    ./bootstrap.sh
    ```
    Verify `GET /health` returns `"runtime_mode": "live"`, `"storage_driver": "sbd"`, and run 1 live click-through + `PROBE 403 GATEWAY`.
 5. **Submit Google Form & Post Social Demo**
-   - Open https://docs.google.com/forms/d/e/1FAIpQLSfZ_xearoDOSRXI3VjAbM4BJlObUdxSFO0SDwyZ8G6M2lapRQ/viewform and paste fields from Section 1 + live Sprite URL (`:8080`) + GitHub repo URL + `demo-out/dark/full-tour.mp4` before **Sun Nov 29, 2026 23:59 PST (Mon Nov 30, 2026 14:59 WIB)**.
+   - Open https://docs.google.com/forms/d/e/1FAIpQLSfZ_xearoDOSRXI3VjAbM4BJlObUdxSFO0SDwyZ8G6M2lapRQ/viewform and paste fields from Section 1 + live Sprite URL (`:8080`) + https://github.com/fahmi0812/savescum + `demo-out/dark/full-tour.mp4` before **Sun Nov 29, 2026 23:59 PST (Mon Nov 30, 2026 14:59 WIB)**.
