@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -1104,7 +1105,7 @@ class SavescumOrchestrator:
         return await self.memory.apply_human_override(req)
 
     async def get_zero_secret(self) -> ZeroSecretResponse:
-        return self.gateway.scan_zero_secrets(self.paths)
+        return await asyncio.to_thread(self.gateway.scan_zero_secrets, self.paths)
 
     async def run_probe_403(self, req: Probe403Request) -> Probe403Response:
         box_file_id: str | None = None

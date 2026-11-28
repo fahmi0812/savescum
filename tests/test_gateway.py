@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
+from pathlib import Path
 
 import httpx
 import pytest
 
-from app.config import SCENARIO_CONFIG_LABYRINTH
+from app.config import SCENARIO_CONFIG_LABYRINTH, RuntimePaths, resolve_paths
 from app.connectors.gateway import SpritesGatewayClient
 from app.connectors.jev import JevClient
 from app.connectors.planner_llm import ActionPlanner
@@ -111,3 +113,43 @@ def test_gateway_typesafe_alias_and_sync_env(monkeypatch: pytest.MonkeyPatch) ->
     assert gw.get_connection_id_sync("typesafeai") == "conn_env_ts"
     assert gw.get_connection_id_sync("typesafe") == "conn_env_ts"
     assert asyncio.run(gw.resolve_gateway_target("typesafeai")) == ("typesafe", "conn_env_ts")
+
+
+def test_scan_zero_secrets_prunes_excluded_dirs_and_checks_top_level_dotenv(
+    local_paths: RuntimePaths,
+) -> None:
+    # Excluded directories under runtime_home and workspace_dir must NEVER be walked
+    cache_dir = local_paths.runtime_home / ".cache" / "pip"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    (cache_dir / "leak.py").write_text('TOKEN = "sk-test1234567890abcdef"\n', encoding="utf-8")
+
+    venv_dir = local_paths.runtime_home / ".venv" / "lib"
+    venv_dir.mkdir(parents=True, exist_ok=True)
+    (venv_dir / ".env").write_text("SECRET=1\n", encoding="utf-8")
+
+    ws_cache = local_paths.workspace_dir / ".cache"
+    ws_cache.mkdir(parents=True, exist_ok=True)
+    (ws_cache / "cached_token.txt").write_text("sk-test1234567890abcdef\n", encoding="utf-8")
+
+    # Oversized file (> 256 KB) in workspace_dir must be skipped
+    local_paths.workspace_dir.mkdir(parents=True, exist_ok=True)
+    (local_paths.workspace_dir / "big_dump.txt").write_text(
+        ("x" * 270_000) + "\nsk-test1234567890abcdef\n",
+        encoding="utf-8",
+    )
+
+    # Top-level .env directly in runtime_home MUST be detected quickly
+    top_dotenv = local_paths.runtime_home / ".env"
+    top_dotenv.write_text("PINECONE_ENV=us-east-1\n", encoding="utf-8")
+
+    gw = SpritesGatewayClient(runtime_mode="local")
+    t0 = time.monotonic()
+    res = gw.scan_zero_secrets(local_paths, env={})
+    elapsed_ms = (time.monotonic() - t0) * 1000.0
+
+    assert elapsed_ms < 100.0
+    assert res.dotenv_files == [str(top_dotenv)]
+    assert res.disk_secret_hits == 0
+    assert "DOTENV_FILE:.env" in res.findings
+    assert not any("DISK_SECRET_HIT" in f for f in res.findings)
+

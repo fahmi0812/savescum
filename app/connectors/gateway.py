@@ -61,6 +61,12 @@ _EXCLUDED_DIR_NAMES: frozenset[str] = frozenset(
         ".git",
         ".venv",
         ".tmp",
+        ".cache",
+        ".local",
+        ".npm",
+        ".cargo",
+        ".rustup",
+        "demo-out",
         "__pycache__",
         "node_modules",
         ".pytest_cache",
@@ -68,6 +74,9 @@ _EXCLUDED_DIR_NAMES: frozenset[str] = frozenset(
         ".ruff_cache",
     }
 )
+
+_MAX_SCAN_FILE_BYTES: int = 262_144
+_MAX_SCANNED_FILES: int = 500
 
 _BINARY_SUFFIXES: frozenset[str] = frozenset(
     {
@@ -330,49 +339,88 @@ class SpritesGatewayClient:
                 reason = value_label or "sensitive_env_name"
                 findings.append(f"ENV_SECRET_HIT:{key}({reason})")
 
-        roots = scan_roots if scan_roots is not None else [PROJECT_ROOT / "app"]
-        if scan_roots is None and paths.runtime_home.exists():
-            roots.append(paths.runtime_home)
+        if scan_roots is not None:
+            roots = list(scan_roots)
+        else:
+            roots = [
+                PROJECT_ROOT / "app",
+                paths.workspace_dir,
+                paths.golden_dir,
+                paths.data_dir,
+                paths.runtime_home_config_path.parent,
+            ]
 
         dotenv_files: list[str] = []
         disk_secret_hits = 0
         scanned_files_count = 0
         seen_paths: set[Path] = set()
 
+        def _scan_file(file_path: Path) -> None:
+            nonlocal disk_secret_hits, scanned_files_count
+            if scanned_files_count >= _MAX_SCANNED_FILES:
+                return
+            if file_path.is_symlink() or not file_path.is_file():
+                return
+            if file_path.suffix.lower() in _BINARY_SUFFIXES:
+                return
+            try:
+                if file_path.stat().st_size > _MAX_SCAN_FILE_BYTES:
+                    return
+                resolved = file_path.resolve()
+            except OSError:
+                return
+            if resolved in seen_paths:
+                return
+
+            seen_paths.add(resolved)
+            scanned_files_count += 1
+
+            if file_path.name == ".env" or file_path.name.startswith(".env."):
+                dotenv_files.append(str(file_path))
+                findings.append(f"DOTENV_FILE:{file_path.name}")
+
+            try:
+                content = file_path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                return
+
+            matched_label = _value_matches_secret_pattern(content)
+            if matched_label is not None:
+                disk_secret_hits += 1
+                findings.append(f"DISK_SECRET_HIT:{file_path.name}({matched_label})")
+
         for root in roots:
+            if scanned_files_count >= _MAX_SCANNED_FILES:
+                break
             if not root.exists():
                 continue
-            for file_path in root.rglob("*"):
-                if not file_path.is_file():
-                    continue
-                resolved = file_path.resolve()
-                if resolved in seen_paths:
+            if root.is_file():
+                _scan_file(root)
+                continue
+            for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+                dirnames[:] = [d for d in dirnames if d not in _EXCLUDED_DIR_NAMES]
+                for filename in filenames:
+                    if scanned_files_count >= _MAX_SCANNED_FILES:
+                        break
+                    _scan_file(Path(dirpath) / filename)
+                if scanned_files_count >= _MAX_SCANNED_FILES:
+                    break
+
+        if scan_roots is None:
+            for top_dir in (PROJECT_ROOT, paths.runtime_home):
+                if scanned_files_count >= _MAX_SCANNED_FILES:
+                    break
+                if not top_dir.is_dir():
                     continue
                 try:
-                    rel_parts = file_path.relative_to(root).parts
-                except ValueError:
-                    rel_parts = file_path.parts
-                # Check relative directory components only so tmp_path test roots are scanned cleanly.
-                if any(part in _EXCLUDED_DIR_NAMES for part in rel_parts[:-1]):
-                    continue
-                if file_path.suffix.lower() in _BINARY_SUFFIXES:
-                    continue
-                seen_paths.add(resolved)
-                scanned_files_count += 1
-
-                if file_path.name == ".env" or file_path.name.startswith(".env."):
-                    dotenv_files.append(str(file_path))
-                    findings.append(f"DOTENV_FILE:{file_path.name}")
-
-                try:
-                    content = file_path.read_text(encoding="utf-8", errors="ignore")
+                    with os.scandir(top_dir) as entries:
+                        for entry in entries:
+                            if scanned_files_count >= _MAX_SCANNED_FILES:
+                                break
+                            if entry.name == ".env" or entry.name.startswith(".env."):
+                                _scan_file(Path(entry.path))
                 except OSError:
                     continue
-
-                matched_label = _value_matches_secret_pattern(content)
-                if matched_label is not None:
-                    disk_secret_hits += 1
-                    findings.append(f"DISK_SECRET_HIT:{file_path.name}({matched_label})")
 
         connectors = self._cached_connectors or (
             self._local_fallback_connectors() if self.runtime_mode == "local" else []
