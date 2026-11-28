@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SAVESCUM // Save-State Ops Console</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="console-shell">
+    <!-- 1. Header Bar -->
+    <header class="header-bar">
+      <div class="header-brand">
+        <span class="brand-mark" aria-hidden="true">▣</span>
+        <span class="brand-title">SAVESCUM // SAVE-STATE OPS AGENT</span>
+        <span id="zeroSecretBadge" class="badge badge-emerald" title="Zero secrets on disk or env — Fly.io Gateway">ZERO-SECRET GATEWAY</span>
+      </div>
+
+      <div class="header-meta">
+        <div class="ns-group" title="New tab = fresh memory. Run again in this tab = recalls death &amp; clears T1.">
+          <span class="meta-label">SESSION</span>
+          <code id="namespacePill" class="pill pill-cyan">ns_--------</code>
+          <button id="newNamespaceBtn" class="btn btn-ghost btn-sm" type="button" title="Mint a fresh isolated session namespace">
+            ☠ NEW SESSION MEMORY
+          </button>
+        </div>
+
+        <div class="pill-group">
+          <span class="meta-label">BOOT</span>
+          <code id="bootIdPill" class="pill pill-slate">--------</code>
+        </div>
+
+        <div class="pill-group">
+          <span class="meta-label">MODE</span>
+          <code id="runtimeModePill" class="pill pill-slate">local</code>
+        </div>
+
+        <div id="deathsAvoidedBadge" class="badge badge-muted">
+          DEATHS AVOIDED: <span id="deathsAvoidedCount">0</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Honest Session Copy Strip -->
+    <div class="session-subbar">
+      <span class="session-honest-copy">
+        New tab = fresh memory. Run again in this tab = recalls death &amp; clears T1.
+      </span>
+      <span id="healthWarmupIndicator" class="warmup-status">Gateway idle</span>
+    </div>
+
+    <!-- 2. Spectator Banner (hidden unless 409 or foreign active run) -->
+    <section id="spectatorBanner" class="spectator-banner hidden" role="status" aria-live="polite">
+      <div class="spectator-header">
+        <span class="badge badge-amber">SPECTATOR MODE · LIVE RUN LOCK ACTIVE</span>
+        <span id="spectatorMeta" class="mono-text">Run: — | Scenario: — | Phase: —</span>
+        <span id="spectatorTtl" class="pill pill-amber">TTL: --s</span>
+      </div>
+      <div id="spectatorDetails" class="spectator-details"></div>
+    </section>
+
+    <!-- 3. Mission Control Bar -->
+    <section class="control-bar" aria-label="Mission Controls">
+      <div class="scenario-tabs" role="tablist" aria-label="Scenarios">
+        <button
+          id="tabS1"
+          class="scenario-tab active"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          data-scenario="SQLITE_MIGRATION_MINEFIELD"
+        >
+          <span class="tab-title">S1: SQLITE_MIGRATION_MINEFIELD</span>
+          <span class="tab-sub">1,200-row ledger · 4-surface blast radius</span>
+        </button>
+        <button
+          id="tabS2"
+          class="scenario-tab"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          data-scenario="CONFIG_LOCKOUT_LABYRINTH"
+        >
+          <span class="tab-title">S2: CONFIG_LOCKOUT_LABYRINTH</span>
+          <span class="tab-sub">TLS 1.3 · Jev semantic trap · /custom-webhook</span>
+        </button>
+      </div>
+
+      <div class="action-controls">
+        <div class="planner-honest-pill">
+          <span class="meta-label">PLANNER</span>
+          <code id="plannerHonestLabel" class="pill pill-slate">COST_GREEDY_HEURISTIC (demo default)</code>
+        </div>
+        <button id="runMissionBtn" class="btn btn-primary" type="button">
+          ▶ RUN MISSION
+        </button>
+        <button id="resetWorkspaceBtn" class="btn btn-secondary" type="button">
+          ↺ RESET WORKSPACE
+        </button>
+      </div>
+    </section>
+
+    <!-- 4. 3-Slot Save-State Cartridge Strip -->
+    <section class="cartridge-strip" aria-label="Save-State Cartridges">
+      <div class="cartridge-slot">
+        <div class="slot-kicker">SLOT 0 · GOLDEN</div>
+        <div id="slot0Value" class="slot-value">BASELINE SEEDED</div>
+        <div id="slot0Sub" class="slot-sub">clean read-only golden/</div>
+      </div>
+
+      <div class="cartridge-slot">
+        <div class="slot-kicker">SLOT 1 · PRE-EXEC SAVE</div>
+        <div id="slot1Id" class="slot-value">STANDBY</div>
+        <div id="slot1Status" class="slot-sub">READY</div>
+      </div>
+
+      <div class="cartridge-slot">
+        <div class="slot-kicker">TIMELINE · STATUS</div>
+        <div id="timelineStatusBadge" class="slot-value status-idle">IDLE</div>
+        <div id="timelineSub" class="slot-sub">Awaiting mission start</div>
+      </div>
+    </section>
+
+    <!-- 5. Main Stage (2 Columns) -->
+    <main class="main-stage">
+      <!-- Left Column: Live Telemetry & Forensic Proof (Inside Rollback Boundary) -->
+      <section class="stage-col stage-left" aria-label="Ephemeral Disk Inside Rollback">
+        <div class="col-header">
+          <span class="col-title">EPHEMERAL EXT4 DISK // INSIDE ROLLBACK</span>
+          <span id="decidedByBadge" class="badge badge-muted">decided_by: NONE</span>
+        </div>
+
+        <!-- Dramatic State Banner -->
+        <div id="dramaticBanner" class="dramatic-banner hidden" role="alert">
+          <div id="dramaticHeadline" class="dramatic-headline"></div>
+          <div id="dramaticSub" class="dramatic-sub"></div>
+          <div id="dramaticCtaWrap" class="dramatic-cta hidden">
+            <span class="cta-prompt">Want to see it die again? →</span>
+            <button id="bannerNewNsBtn" class="btn btn-ghost btn-sm" type="button">Click NEW SESSION MEMORY</button>
+          </div>
+        </div>
+
+        <!-- Hero Counter Visual -->
+        <div class="panel hero-panel">
+          <!-- S1 Hero -->
+          <div id="heroS1View">
+            <div class="hero-top-row">
+              <span class="panel-label">LEDGER ROW TELEMETRY</span>
+              <span id="s1VectorModeChip" class="pill pill-cyan">LOCAL_TRIGRAM_64</span>
+            </div>
+            <div class="hero-counter-track">
+              <div class="counter-node">
+                <span class="node-label">SLOT 1</span>
+                <span id="heroRowsStart" class="counter-num">1,200</span>
+              </div>
+              <span class="counter-arrow">→</span>
+              <div class="counter-node">
+                <span class="node-label">T1 MUTATION</span>
+                <span id="heroRowsMid" class="counter-num counter-mid">—</span>
+              </div>
+              <span class="counter-arrow">→</span>
+              <div class="counter-node">
+                <span class="node-label">CURRENT / T2</span>
+                <span id="heroRowsEnd" class="counter-num counter-end">1,200</span>
+              </div>
+            </div>
+
+            <!-- 3 Currency Distribution Bars -->
+            <div class="currency-bars" aria-label="Currency Distribution">
+              <div class="curr-row">
+                <span class="curr-code">USD</span>
+                <div class="curr-bar-bg"><div id="barUSD" class="curr-bar-fill fill-usd" style="width: 60%"></div></div>
+                <span id="countUSD" class="curr-val">720</span>
+              </div>
+              <div class="curr-row">
+                <span class="curr-code">EUR</span>
+                <div class="curr-bar-bg"><div id="barEUR" class="curr-bar-fill fill-eur" style="width: 25%"></div></div>
+                <span id="countEUR" class="curr-val">300</span>
+              </div>
+              <div class="curr-row">
+                <span class="curr-code">IDR</span>
+                <div class="curr-bar-bg"><div id="barIDR" class="curr-bar-fill fill-idr" style="width: 15%"></div></div>
+                <span id="countIDR" class="curr-val">180</span>
+              </div>
+            </div>
+
+            <!-- 4 Blast Radius Surfaces -->
+            <div class="surface-chips" aria-label="4-Surface Blast Radius">
+              <span id="surfDb" class="surface-chip">DB: ledger.db</span>
+              <span id="surfCache" class="surface-chip">.agent_cache</span>
+              <span id="surfSymlink" class="surface-chip">symlink: active_schema.sql</span>
+              <span id="surfConfig" class="surface-chip">chmod &amp; ~/.config/last_run.conf</span>
+            </div>
+          </div>
+
+          <!-- S2 Hero -->
+          <div id="heroS2View" class="hidden">
+            <div class="hero-top-row">
+              <span class="panel-label">PROXY HARDENING &amp; JEV SEMANTIC PROBE</span>
+              <span id="s2DecidedBadge" class="pill pill-cyan">decided_by: NONE</span>
+            </div>
+            <div class="s2-chips-grid">
+              <div class="s2-chip">
+                <span class="s2-chip-label">TLS VERSION</span>
+                <span id="s2TlsVal" class="s2-chip-val">1.2 (BASELINE)</span>
+              </div>
+              <div class="s2-chip">
+                <span class="s2-chip-label">HSTS POLICY</span>
+                <span id="s2HstsVal" class="s2-chip-val">DISABLED</span>
+              </div>
+              <div class="s2-chip">
+                <span class="s2-chip-label">NO /admin BYPASS</span>
+                <span id="s2BypassVal" class="s2-chip-val">CLEAN</span>
+              </div>
+              <div class="s2-chip">
+                <span class="s2-chip-label">/custom-webhook</span>
+                <span id="s2WebhookVal" class="s2-chip-val">PRESERVED</span>
+              </div>
+            </div>
+            <div class="surface-chips">
+              <span id="s2SurfProxy" class="surface-chip">proxy.json</span>
+              <span id="s2SurfCache" class="surface-chip">.agent_cache/proxy_state.json</span>
+              <span id="s2SurfSymlink" class="surface-chip">active_policy.json</span>
+              <span id="s2SurfConfig" class="surface-chip">~/.config/last_run.conf</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4-Point Rollback Proofs Checklist -->
+        <div class="panel" id="rollbackProofsCard">
+          <div class="panel-header">
+            <span class="panel-label">4-POINT ROLLBACK PROOFS</span>
+            <span id="rollbackProofSummary" class="mono-dim">Awaiting rewind</span>
+          </div>
+          <div class="proofs-grid">
+            <div id="proofSentinel" class="proof-item"><span class="proof-icon">○</span> sentinel_cleared</div>
+            <div id="proofManifest" class="proof-item"><span class="proof-icon">○</span> manifest_restored</div>
+            <div id="proofCheckpoint" class="proof-item"><span class="proof-icon">○</span> checkpoint_verified</div>
+            <div id="proofBoot" class="proof-item"><span class="proof-icon">○</span> service_boot_changed</div>
+          </div>
+        </div>
+
+        <!-- Timeline Steps & Guardrail Log -->
+        <div class="panel log-panel">
+          <div class="panel-header">
+            <span class="panel-label">TIMELINE STEPS &amp; GUARDRAIL LOG</span>
+            <span id="stepsCountLabel" class="mono-dim">0 steps</span>
+          </div>
+          <div id="blockedCandidatesBox" class="blocked-chips-wrap hidden">
+            <div class="sub-label">BLOCKED CANDIDATES (EXACT &amp; PINECONE SEMANTIC TRANSFER)</div>
+            <div id="blockedCandidatesList" class="blocked-chips-list"></div>
+          </div>
+          <div id="stepsLogList" class="steps-list">
+            <div class="empty-state">Select S1 or S2 and press RUN MISSION to observe live execution.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Immortal Memory (Outside Rollback Boundary) + Drawers -->
+      <section class="stage-col stage-right" aria-label="Immortal Memory Outside Rollback">
+        <div class="col-header">
+          <span class="col-title col-title-cyan">IMMORTAL MEMORY // OUTSIDE ROLLBACK BOUNDARY</span>
+          <div class="override-badges">
+            <span id="humanOverrideBadge" class="badge badge-amber hidden">HUMAN OVERRIDE ACTIVE</span>
+            <span id="humanNoteBadge" class="badge badge-cyan hidden">HUMAN NOTE DETECTED</span>
+          </div>
+        </div>
+
+        <!-- Pinned Letter From My Dead Self -->
+        <article class="panel letter-card" id="deadSelfLetterCard">
+          <div class="panel-header">
+            <span class="letter-title">✉ LETTER FROM MY DEAD SELF</span>
+            <span id="traumaStatusPill" class="pill pill-slate">NO TRAUMA</span>
+          </div>
+          <p id="deadSelfLetterBody" class="letter-body">
+            No death letter yet. When Timeline #1 hits a destructive trap or Jev semantic violation, it writes a 2-sentence warning to Pinecone &amp; Box before ext4 rewinds.
+          </p>
+          <div id="t1SummaryStrip" class="t1-summary-strip hidden"></div>
+        </article>
+
+        <!-- 3 Tabbed Drawers -->
+        <div class="panel drawer-panel">
+          <div class="drawer-tabs" role="tablist" aria-label="Operational Drawers">
+            <button id="drawerTabBox" class="drawer-tab active" type="button" role="tab" aria-selected="true" data-drawer="box">
+              📄 BOX LEDGER
+            </button>
+            <button id="drawerTabSec" class="drawer-tab" type="button" role="tab" aria-selected="false" data-drawer="security">
+              🔐 ZERO-SECRET &amp; 403
+            </button>
+            <button id="drawerTabTel" class="drawer-tab" type="button" role="tab" aria-selected="false" data-drawer="telemetry">
+              ⚙ TELEMETRY
+            </button>
+          </div>
+
+          <!-- Drawer 1: Box Ledger -->
+          <div id="drawerBox" class="drawer-content">
+            <div class="drawer-toolbar">
+              <span id="boxFreshBadge" class="pill pill-cyan">Box read pending</span>
+              <span id="boxSourceBadge" class="pill pill-slate">LOCAL_EXTERNAL</span>
+              <button id="refreshBoxBtn" class="btn btn-ghost btn-xs" type="button">↻ Refresh</button>
+            </div>
+
+            <div class="sub-label">ACTIVE HUMAN OVERRIDES</div>
+            <div id="activeOverridesList" class="overrides-list">
+              <div class="empty-state-sm">None active in this namespace.</div>
+            </div>
+
+            <div class="sub-label">BOX MARKDOWN FILES (2-WAY SHARED LEGIBILITY)</div>
+            <div id="boxFilesList" class="box-files-list">
+              <div class="empty-state-sm">No Markdown artifacts written yet.</div>
+            </div>
+
+            <!-- Human Override Form -->
+            <form id="humanOverrideForm" class="override-form">
+              <div class="sub-label">HUMAN OVERRIDE DIRECTIVE (BOX &gt; PINECONE)</div>
+              <div class="form-row">
+                <select id="overrideScriptSelect" class="input-ctrl" aria-label="Script name"></select>
+                <select id="overrideDirectiveSelect" class="input-ctrl input-sm" aria-label="Directive">
+                  <option value="UNBAN">UNBAN</option>
+                  <option value="BAN">BAN</option>
+                  <option value="REVOKED_BY_HUMAN">REVOKED_BY_HUMAN</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <input
+                  id="overrideReasonInput"
+                  class="input-ctrl"
+                  type="text"
+                  maxlength="160"
+                  placeholder="Reason (<=160 safe chars, e.g. verified fix)"
+                  aria-label="Override reason"
+                >
+                <button id="writeOverrideBtn" class="btn btn-amber btn-sm" type="submit">WRITE OVERRIDE</button>
+              </div>
+              <div id="overrideFeedback" class="feedback-banner hidden" role="alert"></div>
+            </form>
+          </div>
+
+          <!-- Drawer 2: Zero-Secret & 403 -->
+          <div id="drawerSecurity" class="drawer-content hidden">
+            <div class="sec-kpis">
+              <div class="kpi-box">
+                <span class="kpi-label">ENV SECRET HITS</span>
+                <span id="secEnvHits" class="kpi-val text-emerald">0</span>
+              </div>
+              <div class="kpi-box">
+                <span class="kpi-label">DISK SECRET HITS</span>
+                <span id="secDiskHits" class="kpi-val text-emerald">0</span>
+              </div>
+              <div class="kpi-box">
+                <span class="kpi-label">OS ENV IGNORED</span>
+                <span id="secIgnoredEnv" class="kpi-val">0</span>
+              </div>
+              <div class="kpi-box">
+                <span class="kpi-label">SCANNED FILES</span>
+                <span id="secScannedFiles" class="kpi-val">0</span>
+              </div>
+            </div>
+
+            <div class="sub-label">GATEWAY CONNECTORS (ZERO API KEYS IN SPRITE)</div>
+            <div id="secConnectorsList" class="sec-connectors"></div>
+
+            <div class="probe-403-box">
+              <div class="probe-header">
+                <span class="sub-label">LIVE GATEWAY POLICY ENFORCEMENT</span>
+                <button id="probe403Btn" class="btn btn-crimson btn-sm" type="button">
+                  ⚡ PROBE 403 GATEWAY
+                </button>
+              </div>
+              <div id="probe403Result" class="probe-result">
+                Click PROBE 403 GATEWAY to test DELETE on Box trauma ledger and verify HTTP 403 enforcement.
+              </div>
+            </div>
+          </div>
+
+          <!-- Drawer 3: Telemetry -->
+          <div id="drawerTelemetry" class="drawer-content hidden">
+            <div class="planner-toggle-box">
+              <div class="sub-label">ACTION PLANNER MODE</div>
+              <div class="toggle-row">
+                <label class="radio-pill">
+                  <input type="radio" name="plannerMode" value="cost_greedy" checked>
+                  <span>cost_greedy (demo default)</span>
+                </label>
+                <label class="radio-pill">
+                  <input type="radio" name="plannerMode" value="live">
+                  <span>live (LLM chain)</span>
+                </label>
+              </div>
+              <p id="plannerModeNote" class="note-honest">
+                Demo default uses COST_GREEDY_HEURISTIC so T1 reproducibly hits the realistic trap. Switching to <strong>live</strong> runs Ollama → OpenRouter → Jev Choice → Heuristic, which may achieve <code>FIRST_TRY_CLEAR</code>.
+              </p>
+            </div>
+
+            <div class="telemetry-stats-grid">
+              <div class="stat-cell"><span>SVC BOOT</span><code id="telBootId">—</code></div>
+              <div class="stat-cell"><span>STORAGE</span><code id="telStorage">—</code></div>
+              <div class="stat-cell"><span>LEASE</span><code id="telLease">—</code></div>
+              <div class="stat-cell"><span>RSS MB</span><code id="telRss">—</code></div>
+              <div class="stat-cell"><span>VECTOR MODE</span><code id="telVectorMode">—</code></div>
+              <div class="stat-cell"><span>SENTINEL</span><code id="telSentinel">—</code></div>
+            </div>
+
+            <div class="sub-label">CONNECTOR HEALTH</div>
+            <div id="telConnectorsGrid" class="tel-connectors"></div>
+
+            <div class="sub-label">RAW UNIFIED DIFF EXCERPT</div>
+            <pre id="rawDiffExcerpt" class="diff-pre">No forensic diff captured yet.</pre>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
