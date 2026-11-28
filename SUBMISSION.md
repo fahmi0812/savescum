@@ -1,7 +1,8 @@
 # SAVESCUM — Fly.io Hacksgiving 2026 Submission Packet
 
 **Deadline:** Sunday, Nov 29, 2026 at 23:59 PST (Monday, Nov 30, 2026 at 14:59 WIB)  
-**Target Tracks:** Grand Prize / Weird Uncle / Wildcard (*"Edge of Tomorrow"* Save-State Ops Agent)
+**Target Tracks:** Grand Prize / Weird Uncle / Wildcard (*"Edge of Tomorrow"* Save-State Ops Agent)  
+**Submission Form:** https://docs.google.com/forms/d/e/1FAIpQLSfZ_xearoDOSRXI3VjAbM4BJlObUdxSFO0SDwyZ8G6M2lapRQ/viewform
 
 ---
 
@@ -139,4 +140,4 @@ All video assets were rendered at **1920x1080 @ 60fps** (`H.264 High` + `AAC 48k
    ```
    Verify `GET /health` returns `"runtime_mode": "live"`, `"storage_driver": "sbd"`, and run 1 live click-through + `PROBE 403 GATEWAY`.
 5. **Submit Google Form & Post Social Demo**
-   - Paste fields from Section 1 + live Sprite URL (`:8080`) + GitHub repo URL + `demo-out/dark/full-tour.mp4` before **Sun Nov 29, 2026 23:59 PST (Mon Nov 30, 2026 14:59 WIB)**.
+   - Open https://docs.google.com/forms/d/e/1FAIpQLSfZ_xearoDOSRXI3VjAbM4BJlObUdxSFO0SDwyZ8G6M2lapRQ/viewform and paste fields from Section 1 + live Sprite URL (`:8080`) + GitHub repo URL + `demo-out/dark/full-tour.mp4` before **Sun Nov 29, 2026 23:59 PST (Mon Nov 30, 2026 14:59 WIB)**.
