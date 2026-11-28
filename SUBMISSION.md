@@ -8,6 +8,18 @@
 
 ## 1. Ready-to-Copy Submission Form Fields
 
+### Google Form Answers (10 Official Fields)
+1. **Your name:** `(isi nama lengkap)`
+2. **Email address:** `fahmihackthon@gmail.com`
+3. **Fly.io account email:** `fahmiharun0812@gmail.com`
+4. **Agent name:** `SAVESCUM`
+5. **What does your agent do?:** `SAVESCUM turns a single persistent Fly.io Sprite into an Edge-of-Tomorrow save-state ops agent: it snapshots whole-disk ext4 (SLOT 1) before risky runs, writes failure vectors and a "Letter From My Dead Self" outside the rollback boundary when a script fails, rewinds the entire Linux filesystem in place, and avoids repeating past deaths across timelines.`
+6. **Which Sprites connector(s) did you use?:** `Pinecone, GitHub (plus pluggable TypeSafeAI & Box gateway adapters)`
+7. **Link to your code:** `https://github.com/fahmi0812/savescum`
+8. **Link to your demo:** `https://savescum-b64ag.sprites.app`
+9. **Link to your X/Bluesky/LinkedIn/Reddit post tagging `@flydotio`:** `(isi setelah post X dipublikasikan)`
+10. **Anything else judges should know:** `Zero API keys on disk or os.environ (verified via GET /api/security/zero-secret = 0 hits and POST /api/security/probe-403), real ext4 sprite-env checkpoint restore verified by 4 Rollback Proofs (row/route integrity, sentinel cleared, out-of-workspace state restored, service_boot_id rotated), and a narrated 1080p60 demo video in demo-out/dark/full-tour.mp4.`
+
 ### Project Name
 `SAVESCUM — Save-State Ops Agent`
 
@@ -34,12 +46,15 @@ Conventional serverless sandboxes reset ephemeral containers from scratch or spi
 - **Rollback Boundary Asymmetry:** Disk state is disposable and rewinds cleanly to `SLOT 1`, while trauma memory (Pinecone) and human-editable post-mortems/directives (Box) survive outside the rewind.
 - **Zero-Secret Gateway + `$0.00` Idle:** No API keys touch disk or `os.environ` (`GET /api/security/zero-secret` reports `0` hits). Gateway policy is enforced by Fly.io's control plane (`POST /api/security/probe-403` proves `DELETE` on Box trauma files hits a live `HTTP 403`), and Tasks API leases (`/.sprite/api.sock`) are wrapped in `try/finally` so the Sprite sleeps to `$0.00` idle.
 
-### Zero-Secret Connectors Used (`hacksgiving-savescum`)
-All external calls route through `https://api.sprites.dev/v1/gateway/...` with zero auth headers or API keys in code, disk, or env:
-- **`typesafeai`**: Allow `POST /v1/systemone`, `GET /v1/models`
-- **`pinecone`**: Allow `POST /indexes/*/vectors/upsert`, `POST /indexes/*/query`, `GET /indexes/*/vectors/fetch`, `POST /indexes/*/vectors/update`; Block `POST /indexes`, `DELETE /indexes/*`
-- **`box`**: Allow `GET /2.0/folders/*/items`, `GET /2.0/files/*/content`, `POST /upload/files/content`; Block `DELETE /2.0/files/*`, `DELETE /2.0/folders/*`
-- **Optional `ollama` / `openrouter`**: Allow `POST /v1/chat/completions`, `POST /api/v1/chat/completions` (circuit-breaker fallback chain: `OLLAMA_LIVE -> OPENROUTER_LIVE -> JEV_CHOICE -> DETERMINISTIC_SAFE_FILTER`)
+### Sprites Connectors Used (`savescum` / `label: hacksgiving`)
+All external connector calls route through `https://api.sprites.dev/v1/gateway/...` with zero auth headers or API keys in code, disk, or `os.environ`:
+- **Live connected on `savescum` (`label: hacksgiving`, `https://savescum-b64ag.sprites.app`):**
+  - **Pinecone (`savescum-trauma`, `dim=64`, `cosine`):** Persists failure vector memory and **"Letter From My Dead Self"** across ext4 checkpoint rollbacks (`POST /indexes/*/vectors/upsert`, `POST /indexes/*/query`, `GET /indexes/*/vectors/fetch`, `POST /indexes/*/vectors/update`; blocks `POST /indexes`, `DELETE /indexes/*`).
+  - **GitHub:** Zero-secret OAuth connector authorized on `hacksgiving`.
+- **Pluggable zero-secret adapters also included in codebase** *(automatic deterministic Python hard-probe fallback when unattached)*:
+  - **TypeSafeAI (`typesafe`, Jev System One semantic judge):** `POST /v1/systemone`, `GET /v1/models`
+  - **Box (`box`, immutable trauma archive + 2-way human override):** `GET /2.0/folders/*/items`, `GET /2.0/files/*/content`, `POST /upload/files/content`; blocks `DELETE /2.0/files/*`, `DELETE /2.0/folders/*`
+  - **Optional `ollama` / `openrouter`:** `POST /v1/chat/completions`, `POST /api/v1/chat/completions` (circuit-breaker fallback chain: `OLLAMA_LIVE -> OPENROUTER_LIVE -> JEV_CHOICE -> DETERMINISTIC_SAFE_FILTER`)
 
 ### Honest Disclosures
 - **Synthetic Dataset:** Scenario 1's 1,200-transaction personal expense ledger (`720 USD`, `300 EUR`, `180 IDR`) is a synthetic-but-realistic SQLite database seeded into `golden/` at startup.

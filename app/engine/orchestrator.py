@@ -1105,6 +1105,7 @@ class SavescumOrchestrator:
         return await self.memory.apply_human_override(req)
 
     async def get_zero_secret(self) -> ZeroSecretResponse:
+        await self.gateway.discover_connectors()
         return await asyncio.to_thread(self.gateway.scan_zero_secrets, self.paths)
 
     async def run_probe_403(self, req: Probe403Request) -> Probe403Response:
