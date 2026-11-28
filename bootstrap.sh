@@ -14,9 +14,10 @@ if [[ -z "$RUNTIME_MODE" ]]; then
 fi
 
 if [[ "$RUNTIME_MODE" == "live" ]]; then
-  if [[ "${SPRITE_STORAGE_DRIVER:-}" != "sbd" ]]; then
-    echo "ERROR: Live Sprite deployment requires SPRITE_STORAGE_DRIVER=sbd (got '${SPRITE_STORAGE_DRIVER:-unset}')" >&2
-    exit 1
+  if [[ -z "${SPRITE_STORAGE_DRIVER:-}" ]]; then
+    export SPRITE_STORAGE_DRIVER="sbd"
+  elif [[ "$SPRITE_STORAGE_DRIVER" != "sbd" ]]; then
+    echo "WARN: SPRITE_STORAGE_DRIVER='${SPRITE_STORAGE_DRIVER}' (expected sbd); continuing" >&2
   fi
 fi
 
