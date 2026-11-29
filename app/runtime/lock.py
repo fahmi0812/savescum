@@ -51,11 +51,13 @@ class MissionLockManager:
         lock_path: Path | None = None,
         ttl_seconds: int = POINTER_TTL_SECONDS,
         now_fn: Callable[[], datetime] | None = None,
+        service_boot_id: str | None = None,
     ) -> None:
         self.lock_path: Path = lock_path or MISSION_LOCK_PATH
         self.flock_path: Path = self.lock_path.with_name(f"{self.lock_path.name}.flock")
         self.ttl_seconds: int = ttl_seconds
         self._now_fn: Callable[[], datetime] = now_fn or (lambda: datetime.now(timezone.utc))
+        self.service_boot_id: str | None = service_boot_id
         self._thread_lock = threading.RLock()
 
     def _now(self) -> datetime:
@@ -96,6 +98,12 @@ class MissionLockManager:
     def _local_lock_status_unlocked(self, now: datetime) -> LockStatus:
         data = self._read_local_lease_unlocked()
         if not data:
+            return LockStatus(locked=False)
+
+        lease_boot_id = data.get("service_boot_id")
+        if self.service_boot_id and lease_boot_id and lease_boot_id != self.service_boot_id:
+            # Stale ext4 lock from a prior boot / pre-restore checkpoint -> clear so Layer 2 pointer governs
+            self._clear_local_lease_unlocked()
             return LockStatus(locked=False)
 
         run_id = data.get("run_id")
@@ -193,6 +201,8 @@ class MissionLockManager:
                 "acquired_at": acquired_at,
                 "expires_at": expires_at,
             }
+            if self.service_boot_id is not None:
+                payload["service_boot_id"] = self.service_boot_id
             self._write_local_lease_unlocked(payload)
             return True, LockStatus(
                 locked=True,

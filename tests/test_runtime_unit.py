@@ -307,3 +307,50 @@ def test_live_sprite_runtime_static_no_delete_and_mocked_cli(
         assert mock_popen.call_args.kwargs["stdin"] is subprocess.DEVNULL
         assert mock_popen.call_args.kwargs["stdout"] is subprocess.DEVNULL
         assert mock_popen.call_args.kwargs["stderr"] is subprocess.DEVNULL
+
+
+def test_lock_manager_clears_stale_lock_after_boot_id_change(tmp_path: Path) -> None:
+    clock = [datetime(2026, 11, 29, 12, 0, 0, tzinfo=timezone.utc)]
+    lock_path = tmp_path / "data" / "mission.lock"
+
+    mgr_old = MissionLockManager(
+        lock_path=lock_path,
+        ttl_seconds=90,
+        now_fn=lambda: clock[0],
+        service_boot_id="boot_old",
+    )
+    ok_old, status_old = mgr_old.acquire(
+        "run_old",
+        "ns_1111aaaa",
+        SCENARIO_SQLITE_MINEFIELD,
+        RunPhase.RUNNING,
+    )
+    assert ok_old is True
+    assert status_old.locked is True
+    assert lock_path.exists()
+    assert json.loads(lock_path.read_text(encoding="utf-8"))["service_boot_id"] == "boot_old"
+
+    # Simulate service restart / post-restore new boot ID with unexpired stale mission.lock on ext4
+    mgr_new = MissionLockManager(
+        lock_path=lock_path,
+        ttl_seconds=90,
+        now_fn=lambda: clock[0],
+        service_boot_id="boot_new",
+    )
+    status_new = mgr_new.check_active_lock()
+    assert status_new.locked is False
+    assert status_new.owner_run_id is None
+    assert not lock_path.exists()
+
+    # Without an external ResumePointer, a fresh mission can acquire cleanly under boot_new
+    ok_new, acquired_new = mgr_new.acquire(
+        "run_new",
+        "ns_2222bbbb",
+        SCENARIO_SQLITE_MINEFIELD,
+        RunPhase.RUNNING,
+    )
+    assert ok_new is True
+    assert acquired_new.locked is True
+    assert acquired_new.owner_run_id == "run_new"
+    assert json.loads(lock_path.read_text(encoding="utf-8"))["service_boot_id"] == "boot_new"
+

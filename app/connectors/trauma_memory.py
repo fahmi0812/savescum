@@ -32,9 +32,20 @@ from app.models import (
     HumanOverrideRule,
     LessonStatus,
     OverrideDirective,
+    ResumePointer,
+    RunPhase,
     SemanticBlockRecord,
     TraumaRecord,
 )
+
+_PHASE_PROGRESS_RANK: dict[RunPhase, int] = {
+    RunPhase.RUNNING: 1,
+    RunPhase.REWINDING: 2,
+    RunPhase.PENDING_RESUME: 3,
+    RunPhase.RESUMING: 4,
+    RunPhase.CLOSED: 5,
+    RunPhase.ABANDONED: 5,
+}
 
 
 def _utc_now_iso() -> str:
@@ -162,6 +173,68 @@ class TraumaMemoryService:
     def get_known_trauma_ids(self, namespace: str, scenario_id: str) -> list[str]:
         idx = self._load_trauma_index()
         return list(idx.get(self._index_key(namespace, scenario_id), []))
+
+    async def save_resume_pointer(self, pointer: ResumePointer) -> str:
+        """Dual-write ResumePointer to Pinecone control namespace and Box."""
+        try:
+            await self.pinecone.save_resume_pointer(pointer)
+        except Exception:
+            pass
+        try:
+            return await self.box.save_resume_pointer(pointer)
+        except Exception:
+            return f"pinecone_ptr_{pointer.run_id}"
+
+    async def load_active_resume_pointer(self, run_id: str | None = None) -> ResumePointer | None:
+        """Load ResumePointer from Pinecone and Box, choosing the freshest matching pointer."""
+        pc_ptr: ResumePointer | None = None
+        box_ptr: ResumePointer | None = None
+        try:
+            pc_ptr = await self.pinecone.load_active_resume_pointer(run_id=run_id)
+        except Exception:
+            pc_ptr = None
+        try:
+            box_ptr = await self.box.load_active_resume_pointer(run_id=run_id)
+        except Exception:
+            box_ptr = None
+
+        if run_id is not None:
+            if pc_ptr is not None and pc_ptr.run_id != run_id:
+                pc_ptr = None
+            if box_ptr is not None and box_ptr.run_id != run_id:
+                box_ptr = None
+
+        if pc_ptr is None:
+            return box_ptr
+        if box_ptr is None:
+            return pc_ptr
+
+        if pc_ptr.run_id == box_ptr.run_id:
+            pc_key = (
+                _PHASE_PROGRESS_RANK.get(pc_ptr.phase, 0),
+                pc_ptr.next_timeline,
+                len(pc_ptr.steps_summary),
+                _parse_iso_dt(pc_ptr.expires_at),
+            )
+            box_key = (
+                _PHASE_PROGRESS_RANK.get(box_ptr.phase, 0),
+                box_ptr.next_timeline,
+                len(box_ptr.steps_summary),
+                _parse_iso_dt(box_ptr.expires_at),
+            )
+            return pc_ptr if pc_key >= box_key else box_ptr
+
+        pc_key_diff = (
+            _parse_iso_dt(pc_ptr.expires_at),
+            _PHASE_PROGRESS_RANK.get(pc_ptr.phase, 0),
+            pc_ptr.next_timeline,
+        )
+        box_key_diff = (
+            _parse_iso_dt(box_ptr.expires_at),
+            _PHASE_PROGRESS_RANK.get(box_ptr.phase, 0),
+            box_ptr.next_timeline,
+        )
+        return pc_ptr if pc_key_diff >= box_key_diff else box_ptr
 
     async def record_trauma(
         self,
@@ -349,10 +422,38 @@ class TraumaMemoryService:
         if invalidate_box_cache:
             self.box.invalidate_cache()
 
-        # 1. Fetch known trauma IDs from Pinecone + always read Box ledger
+        # 1. Fetch known trauma IDs from Pinecone + broad recall when index empty/live + Box ledger
         known_ids = self.get_known_trauma_ids(namespace, scenario_id)
         fetched_records = await self.pinecone.fetch_by_ids(namespace, known_ids) if known_ids else []
         fetched_ids = {r.trauma_id for r in fetched_records}
+        records_by_id: dict[str, TraumaRecord] = {r.trauma_id: r for r in fetched_records}
+
+        if (not known_ids or self.pinecone.runtime_mode == "live") and candidates_source_map:
+            first_name, first_src = next(iter(candidates_source_map.items()))
+            probe_vec = embed_script_64(
+                first_src,
+                script_name=first_name,
+                scenario_id=scenario_id,
+            )
+            broad_matches = await self.pinecone.query_similar(
+                namespace=namespace,
+                scenario_id=scenario_id,
+                vector=probe_vec,
+                top_k=20,
+                allowed_statuses={
+                    LessonStatus.ACTIVE,
+                    LessonStatus.VERIFIED_BAN,
+                    LessonStatus.REVOKED_BY_HUMAN,
+                    LessonStatus.SUPERSEDED,
+                },
+            )
+            for rec, _score in broad_matches:
+                if rec.trauma_id not in records_by_id:
+                    records_by_id[rec.trauma_id] = rec
+                elif not records_by_id[rec.trauma_id].vector and rec.vector:
+                    records_by_id[rec.trauma_id].vector = rec.vector
+                fetched_ids.add(rec.trauma_id)
+                self._register_trauma_id(namespace, scenario_id, rec.trauma_id)
 
         box_files = await self.box.list_namespace_ledger(
             namespace,
@@ -363,7 +464,6 @@ class TraumaMemoryService:
         )
 
         # Merge Box degraded mirror records if missing from Pinecone
-        records_by_id: dict[str, TraumaRecord] = {r.trauma_id: r for r in fetched_records}
         box_only_ids: set[str] = set()
         for item in box_files:
             parsed = BoxLedgerStore.parse_trauma_markdown(item)

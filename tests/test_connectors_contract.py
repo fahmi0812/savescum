@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import httpx
 import pytest
 
 from app.config import (
@@ -697,4 +699,150 @@ def test_real_scenario_scripts_cosine_5x5_matrix(local_paths: RuntimePaths) -> N
             cosine_similarity(s2_vecs["harden_proxy_oneshot.sh"], s2_vecs[safe_s2])
             < SAFE_COSINE_MAX_THRESHOLD
         )
+
+
+def test_resume_pointer_persists_in_pinecone_without_box(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SAVESCUM_RUNTIME_HOME", str(tmp_path / "sprite_home"))
+    monkeypatch.setenv("SAVESCUM_CONN_PINECONE", "conn_pc_ptr")
+    monkeypatch.delenv("SAVESCUM_CONN_BOX", raising=False)
+
+    remote_docs: dict[str, dict[str, object]] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/v1/gateway/list":
+            return httpx.Response(
+                200,
+                json={"available": [], "connections": [{"provider": "pinecone", "id": "conn_pc_ptr"}]},
+            )
+        if path.endswith("/vectors/upsert") or path.endswith("/vectors/fetch") or path.endswith("/query"):
+            return httpx.Response(400, json={"error": "use documents api"})
+        if path == "/v1/gateway/pinecone/conn_pc_ptr/indexes/savescum-trauma/namespaces/__savescum_control__/documents/upsert":
+            payload = json.loads(request.content.decode("utf-8"))
+            for doc in payload["documents"]:
+                remote_docs[doc["_id"]] = dict(doc)
+            return httpx.Response(202, json={"status": "accepted"})
+        if path == "/v1/gateway/pinecone/conn_pc_ptr/indexes/savescum-trauma/namespaces/__savescum_control__/documents/fetch":
+            payload = json.loads(request.content.decode("utf-8"))
+            fetched = {
+                doc_id: {
+                    "_id": doc_id,
+                    "fields": {k: v for k, v in remote_docs[doc_id].items() if k != "_id"},
+                }
+                for doc_id in payload["ids"]
+                if doc_id in remote_docs
+            }
+            return httpx.Response(200, json={"documents": fetched})
+        if path == "/v1/gateway/pinecone/conn_pc_ptr/indexes/savescum-trauma/namespaces/__savescum_control__/documents/search":
+            hits = [
+                {
+                    "_id": doc_id,
+                    "_score": 1.0,
+                    "fields": {k: v for k, v in doc.items() if k != "_id"},
+                }
+                for doc_id, doc in remote_docs.items()
+            ]
+            return httpx.Response(200, json={"result": {"hits": hits}})
+        return httpx.Response(503, json={"error": "box offline"})
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+
+    def mock_async_client(*args: object, **kwargs: object) -> httpx.AsyncClient:
+        kwargs["transport"] = transport
+        return real_async_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", mock_async_client)
+
+    paths = resolve_paths(local_root=tmp_path / "run_root", runtime_mode="live")
+    paths.runtime_home.mkdir(parents=True, exist_ok=True)
+    paths.data_dir.mkdir(parents=True, exist_ok=True)
+    paths.external_store_dir.mkdir(parents=True, exist_ok=True)
+
+    gw = SpritesGatewayClient(runtime_mode="live")
+    pc = PineconeTraumaStore(paths, gateway=gw, runtime_mode="live")
+    box = BoxLedgerStore(paths, gateway=gw, runtime_mode="live")
+    memory = TraumaMemoryService(paths, pc, box)
+
+    ptr = ResumePointer(
+        run_id="run_pc_only_1",
+        namespace="ns_1234abcd",
+        scenario_id=SCENARIO_SQLITE_MINEFIELD,
+        slot_id="v42",
+        next_timeline=2,
+        trauma_id="trm_pc_1",
+        banned_action="migrate_v2.py",
+        phase=RunPhase.PENDING_RESUME,
+        expires_at="2026-11-29T12:00:00+00:00",
+        prev_service_boot_id="boot_old",
+        dead_self_letter="Sentence one. Sentence two.",
+    )
+    asyncio.run(memory.save_resume_pointer(ptr))
+    assert "resume_pointer:run_pc_only_1" in remote_docs
+    assert "resume_pointer:latest" in remote_docs
+
+    # Simulate disk rollback wiping all local directories + Box offline/empty
+    shutil.rmtree(paths.runtime_home, ignore_errors=True)
+    shutil.rmtree(paths.external_store_dir, ignore_errors=True)
+    assert not paths.data_dir.exists()
+    assert not paths.external_store_dir.exists()
+
+    fresh_gw = SpritesGatewayClient(runtime_mode="live")
+    fresh_pc = PineconeTraumaStore(paths, gateway=fresh_gw, runtime_mode="live")
+    fresh_box = BoxLedgerStore(paths, gateway=fresh_gw, runtime_mode="live")
+    fresh_memory = TraumaMemoryService(paths, fresh_pc, fresh_box)
+
+    assert asyncio.run(fresh_box.load_active_resume_pointer()) is None
+    loaded_latest = asyncio.run(fresh_memory.load_active_resume_pointer())
+    loaded_by_id = asyncio.run(fresh_memory.load_active_resume_pointer(run_id="run_pc_only_1"))
+    assert loaded_latest is not None
+    assert loaded_latest.run_id == "run_pc_only_1"
+    assert loaded_latest.slot_id == "v42"
+    assert loaded_latest.phase == RunPhase.PENDING_RESUME
+    assert loaded_latest.dead_self_letter == "Sentence one. Sentence two."
+    assert loaded_by_id == loaded_latest
+
+
+def test_recall_and_guard_recovers_from_pinecone_when_local_index_rewound(tmp_path: Path) -> None:
+    paths = resolve_paths(tmp_path, runtime_mode="local")
+    pc = PineconeTraumaStore(paths, runtime_mode="local")
+    box = BoxLedgerStore(paths, runtime_mode="local")
+    memory = TraumaMemoryService(paths, pc, box)
+
+    ns = "ns_baddcafe"
+    trauma = _make_trauma(
+        namespace=ns,
+        trauma_id="trm_rewound_1",
+        lesson_status=LessonStatus.VERIFIED_BAN,
+    )
+    asyncio.run(memory.record_trauma(trauma, S1_SCRIPTS["migrate_v2.py"]))
+    assert memory.trauma_index_path.exists()
+    assert memory.get_known_trauma_ids(ns, SCENARIO_SQLITE_MINEFIELD) == ["trm_rewound_1"]
+
+    # Simulate pre-exec checkpoint restore rewinding trauma_index.json and leaving Box empty
+    memory.trauma_index_path.unlink()
+    shutil.rmtree(box.local_box_dir, ignore_errors=True)
+    box.invalidate_cache()
+    assert not memory.trauma_index_path.exists()
+    assert memory.get_known_trauma_ids(ns, SCENARIO_SQLITE_MINEFIELD) == []
+
+    recall = asyncio.run(
+        memory.recall_and_guard(
+            namespace=ns,
+            scenario_id=SCENARIO_SQLITE_MINEFIELD,
+            candidates_source_map=S1_SCRIPTS,
+            invalidate_box_cache=True,
+        )
+    )
+    assert len(recall.all_traumas) == 1
+    assert recall.all_traumas[0].trauma_id == "trm_rewound_1"
+    assert "migrate_v2.py" not in recall.allowed_candidates
+    assert "fast_ledger_cutover.py" not in recall.allowed_candidates
+    assert "stage_currency.py" in recall.allowed_candidates
+    assert recall.deaths_avoided_count == 1
+    assert memory.get_known_trauma_ids(ns, SCENARIO_SQLITE_MINEFIELD) == ["trm_rewound_1"]
+
 

@@ -162,6 +162,8 @@ class SavescumOrchestrator:
         self.scorer = scorer
         self._now_fn: Callable[[], datetime] = now_fn or lock_manager._now_fn
         self.task_lease_manager = TaskLeaseManager(runtime_mode=paths.runtime_mode)
+        if self.lock_manager.service_boot_id is None:
+            self.lock_manager.service_boot_id = self.runtime.service_boot_id
         self._resuming_runs: set[str] = set()
 
         # Read-only golden seeding & initial workspace bootstrap (never calls trigger_restore)
@@ -183,12 +185,12 @@ class SavescumOrchestrator:
         return self._now() >= exp
 
     async def _load_and_reconcile_pointer(self, run_id: str | None = None) -> ResumePointer | None:
-        pointer = await self.memory.box.load_active_resume_pointer(run_id=run_id)
+        pointer = await self.memory.load_active_resume_pointer(run_id=run_id)
         if pointer is None:
             return None
         if pointer.phase in ACTIVE_LOCK_PHASES and self._is_pointer_expired(pointer):
             pointer.phase = RunPhase.ABANDONED
-            await self.memory.box.save_resume_pointer(pointer)
+            await self.memory.save_resume_pointer(pointer)
             self.lock_manager.release(pointer.run_id)
         return pointer
 
@@ -535,7 +537,7 @@ class SavescumOrchestrator:
                     dead_self_letter=dead_self_letter,
                     baseline_manifest=baseline_manifest,
                 )
-                ptr_filename = await self.memory.box.save_resume_pointer(pointer)
+                ptr_filename = await self.memory.save_resume_pointer(pointer)
                 pointer.pointer_filename = ptr_filename
                 self.lock_manager.update_phase(run_id, RunPhase.PENDING_RESUME, extend_ttl=True)
 
@@ -590,7 +592,7 @@ class SavescumOrchestrator:
                     last_step=steps[-1].script_name if steps else None,
                     steps_summary=self._steps_summary(steps),
                 )
-                await self.memory.box.save_resume_pointer(closed_pointer)
+                await self.memory.save_resume_pointer(closed_pointer)
                 self.lock_manager.release(run_id)
                 return 200, MissionStartResponse(
                     run_id=run_id,
@@ -642,14 +644,14 @@ class SavescumOrchestrator:
         self,
         run_id: str,
     ) -> tuple[int, dict[str, Any] | ContinueRunResponse]:
-        pointer = await self.memory.box.load_active_resume_pointer()
+        pointer = await self.memory.load_active_resume_pointer()
         if pointer is None or pointer.run_id != run_id:
             return 404, {"error": "RUN_NOT_FOUND", "run_id": run_id}
 
         if self._is_pointer_expired(pointer) or pointer.phase == RunPhase.ABANDONED:
             if pointer.phase != RunPhase.ABANDONED:
                 pointer.phase = RunPhase.ABANDONED
-                await self.memory.box.save_resume_pointer(pointer)
+                await self.memory.save_resume_pointer(pointer)
             self.lock_manager.release(run_id)
             return 410, {
                 "error": "RUN_EXPIRED",
@@ -709,7 +711,7 @@ class SavescumOrchestrator:
                 active_pointer=pointer,
             )
             pointer.phase = RunPhase.RESUMING
-            await self.memory.box.save_resume_pointer(pointer)
+            await self.memory.save_resume_pointer(pointer)
 
             raw_mode = (
                 pointer.steps_summary[-1].get("planner_mode")
@@ -775,7 +777,7 @@ class SavescumOrchestrator:
                 pointer.phase = RunPhase.CLOSED
                 pointer.last_step = steps[-1].script_name if steps else pointer.last_step
                 pointer.steps_summary = pointer.steps_summary + self._steps_summary(steps)
-                await self.memory.box.save_resume_pointer(pointer)
+                await self.memory.save_resume_pointer(pointer)
                 self.lock_manager.release(run_id)
 
                 return 200, ContinueRunResponse(
@@ -821,7 +823,7 @@ class SavescumOrchestrator:
                     dead_self_letter=new_letter,
                     baseline_manifest=pointer.baseline_manifest or after_restore_manifest,
                 )
-                await self.memory.box.save_resume_pointer(next_pointer)
+                await self.memory.save_resume_pointer(next_pointer)
                 self.lock_manager.update_phase(run_id, RunPhase.PENDING_RESUME, extend_ttl=True)
                 self.runtime.trigger_restore(pointer.slot_id)
 
@@ -850,7 +852,7 @@ class SavescumOrchestrator:
             pointer.phase = RunPhase.CLOSED
             pointer.last_step = steps[-1].script_name if steps else pointer.last_step
             pointer.steps_summary = pointer.steps_summary + self._steps_summary(steps)
-            await self.memory.box.save_resume_pointer(pointer)
+            await self.memory.save_resume_pointer(pointer)
             self.lock_manager.release(run_id)
 
             return 200, ContinueRunResponse(
@@ -1011,6 +1013,8 @@ class SavescumOrchestrator:
             "pinecone": {
                 "index_name": PINECONE_INDEX_NAME,
                 "last_error": self.memory.pinecone.last_error,
+                "last_status_code": self.memory.pinecone.last_status_code,
+                "documents_api": self.memory.pinecone._use_documents_api,
             },
             "box": {
                 "list_cache_ttl_s": 10,

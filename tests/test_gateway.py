@@ -8,11 +8,13 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app.config import SCENARIO_CONFIG_LABYRINTH, RuntimePaths, resolve_paths
+from app.config import SCENARIO_CONFIG_LABYRINTH, SCENARIO_SQLITE_MINEFIELD, RuntimePaths, resolve_paths
+from app.connectors.embeddings import embed_script_64
 from app.connectors.gateway import SpritesGatewayClient
 from app.connectors.jev import JevClient
+from app.connectors.pinecone_store import PineconeTraumaStore
 from app.connectors.planner_llm import ActionPlanner
-from app.models import ForensicDiff, HardProbeResult, PlannerMode, PlannerSource
+from app.models import DecidedBy, ForensicDiff, HardProbeResult, LessonStatus, PlannerMode, PlannerSource, TraumaRecord
 
 
 def test_jev_client_resolves_live_typesafe_gateway_slug(
@@ -152,4 +154,147 @@ def test_scan_zero_secrets_prunes_excluded_dirs_and_checks_top_level_dotenv(
     assert res.disk_secret_hits == 0
     assert "DOTENV_FILE:.env" in res.findings
     assert not any("DISK_SECRET_HIT" in f for f in res.findings)
+
+
+def test_pinecone_documents_api_fallback_on_400(
+    local_paths: RuntimePaths,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SAVESCUM_CONN_PINECONE", "conn_pc_2026")
+
+    recorded_calls: list[tuple[str, str, str | None]] = []
+    docs_store: dict[str, dict[str, object]] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        api_ver = request.headers.get("X-Pinecone-Api-Version")
+        recorded_calls.append((request.method, path, api_ver))
+
+        if path == "/v1/gateway/pinecone/conn_pc_2026/indexes/savescum-trauma/vectors/upsert":
+            return httpx.Response(
+                400,
+                json={"error": {"message": "Legacy vectors/upsert unsupported; use Documents API"}},
+            )
+
+        if path == "/v1/gateway/pinecone/conn_pc_2026/indexes/savescum-trauma/namespaces/ns_a1b2c3d4/documents/upsert":
+            assert api_ver == "2026-07"
+            payload = json.loads(request.content.decode("utf-8"))
+            for doc in payload["documents"]:
+                docs_store[doc["_id"]] = dict(doc)
+            return httpx.Response(202, json={"status": "accepted"})
+
+        if path == "/v1/gateway/pinecone/conn_pc_2026/indexes/savescum-trauma/namespaces/ns_a1b2c3d4/documents/search":
+            assert api_ver == "2026-07"
+            hits = [
+                {
+                    "_id": doc_id,
+                    "_score": 0.94,
+                    "fields": {k: v for k, v in doc.items() if k != "_id"},
+                }
+                for doc_id, doc in docs_store.items()
+            ]
+            return httpx.Response(200, json={"result": {"hits": hits}})
+
+        if path == "/v1/gateway/pinecone/conn_pc_2026/indexes/savescum-trauma/namespaces/ns_a1b2c3d4/documents/fetch":
+            assert api_ver == "2026-07"
+            payload = json.loads(request.content.decode("utf-8"))
+            fetched = {
+                doc_id: {
+                    "_id": doc_id,
+                    "fields": {k: v for k, v in docs_store[doc_id].items() if k != "_id"},
+                }
+                for doc_id in payload["ids"]
+                if doc_id in docs_store
+            }
+            return httpx.Response(200, json={"documents": fetched})
+
+        if path == "/v1/gateway/pinecone/conn_pc_2026/indexes/savescum-trauma/namespaces/ns_a1b2c3d4/documents/update":
+            assert api_ver == "2026-07"
+            payload = json.loads(request.content.decode("utf-8"))
+            for doc_patch in payload["documents"]:
+                doc_id = doc_patch["_id"]
+                assert doc_id in docs_store
+                docs_store[doc_id].update({k: v for k, v in doc_patch.items() if k != "_id"})
+            return httpx.Response(202, json={"status": "accepted"})
+
+        return httpx.Response(404, json={"error": "unexpected path", "path": path})
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+
+    def mock_async_client(*args: object, **kwargs: object) -> httpx.AsyncClient:
+        kwargs["transport"] = transport
+        return real_async_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", mock_async_client)
+
+    gw = SpritesGatewayClient(runtime_mode="live")
+    pc = PineconeTraumaStore(local_paths, gateway=gw, runtime_mode="live")
+    vec = embed_script_64("DROP TABLE transactions;", "migrate_v2.py", SCENARIO_SQLITE_MINEFIELD)
+    record = TraumaRecord(
+        trauma_id="trm_doc_001",
+        namespace="ns_a1b2c3d4",
+        run_id="run_doc_1",
+        scenario_id=SCENARIO_SQLITE_MINEFIELD,
+        timeline=1,
+        slot_id="slot_1",
+        banned_action="migrate_v2.py",
+        script_sha256="abc123",
+        failure_signature=["drop_table_transactions"],
+        lesson_status=LessonStatus.ACTIVE,
+        decided_by=DecidedBy.BOTH,
+        dead_self_letter="Sentence 1. Sentence 2.",
+        rationale="Dropped rows",
+        valid_from="2026-11-29T00:00:00+00:00",
+        updated_at="2026-11-29T00:00:00+00:00",
+        vector=vec,
+    )
+
+    assert asyncio.run(pc.upsert_trauma(record)) is True
+    assert pc._use_documents_api is True
+    assert pc.last_status_code == 202
+    assert pc.last_error is None
+
+    matches = asyncio.run(
+        pc.query_similar(
+            namespace="ns_a1b2c3d4",
+            scenario_id=SCENARIO_SQLITE_MINEFIELD,
+            vector=vec,
+            top_k=5,
+        )
+    )
+    assert len(matches) == 1
+    assert matches[0][0].trauma_id == "trm_doc_001"
+    assert matches[0][0].banned_action == "migrate_v2.py"
+    assert matches[0][1] == pytest.approx(0.94)
+
+    fetched = asyncio.run(pc.fetch_by_ids("ns_a1b2c3d4", ["trm_doc_001"]))
+    assert len(fetched) == 1
+    assert fetched[0].trauma_id == "trm_doc_001"
+    assert fetched[0].lesson_status == LessonStatus.ACTIVE
+
+    assert asyncio.run(
+        pc.update_status(
+            "ns_a1b2c3d4",
+            "trm_doc_001",
+            LessonStatus.VERIFIED_BAN,
+            {"updated_at": "2026-11-29T00:01:00+00:00"},
+        )
+    ) is True
+    assert pc.last_status_code == 202
+
+    fetched_after = asyncio.run(pc.fetch_by_ids("ns_a1b2c3d4", ["trm_doc_001"]))
+    assert len(fetched_after) == 1
+    assert fetched_after[0].lesson_status == LessonStatus.VERIFIED_BAN
+
+    called_paths_only = [p for _m, p, _v in recorded_calls]
+    assert called_paths_only == [
+        "/v1/gateway/pinecone/conn_pc_2026/indexes/savescum-trauma/vectors/upsert",
+        "/v1/gateway/pinecone/conn_pc_2026/indexes/savescum-trauma/namespaces/ns_a1b2c3d4/documents/upsert",
+        "/v1/gateway/pinecone/conn_pc_2026/indexes/savescum-trauma/namespaces/ns_a1b2c3d4/documents/search",
+        "/v1/gateway/pinecone/conn_pc_2026/indexes/savescum-trauma/namespaces/ns_a1b2c3d4/documents/fetch",
+        "/v1/gateway/pinecone/conn_pc_2026/indexes/savescum-trauma/namespaces/ns_a1b2c3d4/documents/update",
+        "/v1/gateway/pinecone/conn_pc_2026/indexes/savescum-trauma/namespaces/ns_a1b2c3d4/documents/fetch",
+    ]
+
 

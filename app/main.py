@@ -56,7 +56,10 @@ def create_app(
     mode = resolved_paths.runtime_mode
 
     runtime = create_runtime(resolved_paths)
-    lock_manager = MissionLockManager(lock_path=resolved_paths.mission_lock_path)
+    lock_manager = MissionLockManager(
+        lock_path=resolved_paths.mission_lock_path,
+        service_boot_id=runtime.service_boot_id,
+    )
     rate_limiter = StartRateLimiter()
     gateway = SpritesGatewayClient(runtime_mode=mode)
     jev_client = JevClient(gateway=gateway)
